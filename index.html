@@ -74,7 +74,9 @@
   @media(min-width:640px){.grid{grid-template-columns:repeat(3,1fr)}}
   @media(min-width:900px){.grid{grid-template-columns:repeat(4,1fr)}}
   .pcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column;position:relative}
-  .pcard .thumb{aspect-ratio:1/1;display:grid;place-items:center;font-size:54px;background:var(--primary-soft);position:relative}
+  .pcard .thumb{aspect-ratio:1/1;display:grid;place-items:center;font-size:54px;background:var(--primary-soft);position:relative;overflow:hidden}
+  .pcard .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .pdp .hero-img img{width:100%;height:100%;object-fit:cover;display:block}
   .pcard .thumb.c-chargers{background:#e9f6ff}
   .pcard .thumb.c-power{background:#eafaf0}
   .pcard .thumb.c-audio{background:#f3edff}
@@ -262,6 +264,107 @@
     toast('تمت الإضافة للسلة ✓');
   }
 
+  /* ---------- كتالوج جوجل شيت (لو وقع، بيرجع لملف products.js) ---------- */
+  var SHEET_ID = CFG.sheetId || '';
+  var CATALOG_KEY = 'dokkan_catalog_v2';
+
+  function parseCSV(text){
+    var rows=[], row=[], cur='', q=false, i, ch;
+    for(i=0;i<text.length;i++){
+      ch = text.charAt(i);
+      if(q){
+        if(ch === '"'){ if(text.charAt(i+1) === '"'){ cur += '"'; i++; } else { q = false; } }
+        else { cur += ch; }
+      } else {
+        if(ch === '"'){ q = true; }
+        else if(ch === ','){ row.push(cur); cur=''; }
+        else if(ch === '\n'){ row.push(cur); rows.push(row); row=[]; cur=''; }
+        else if(ch === '\r'){ }
+        else { cur += ch; }
+      }
+    }
+    if(cur.length || row.length){ row.push(cur); rows.push(row); }
+    return rows;
+  }
+  function normTxt(h){ return String(h==null?'':h).replace(/[\s\u0640\u200f\u200e]/g,'').trim(); }
+  function keyFor(h){
+    var s = normTxt(h);
+    if(!s) return '';
+    if(/معرف|كود|^id$|^id\b/i.test(s)) return 'id';
+    if(/قبل|الخصم|old/i.test(s)) return 'oldPrice';
+    if(/سعر|price/i.test(s)) return 'price';
+    if(/اسم|name/i.test(s)) return 'name';
+    if(/قسم|cat/i.test(s)) return 'cat';
+    if(/ايموج|emoji/i.test(s)) return 'emoji';
+    if(/شار|tag/i.test(s)) return 'tag';
+    if(/تجريب|demo/i.test(s)) return 'demo';
+    if(/وصف|desc/i.test(s)) return 'desc';
+    if(/مواصف|specs/i.test(s)) return 'specs';
+    if(/صور|image|img/i.test(s)) return 'image';
+    return '';
+  }
+  function numVal(v){
+    var s = String(v==null?'':v).replace(/[\u0660-\u0669]/g, function(d){ return String(d.charCodeAt(0)-1632); }).replace(/[^\d.]/g,'');
+    return parseFloat(s) || 0;
+  }
+  function catIdOf(v){
+    var s = String(v==null?'':v).trim();
+    if(!s) return CATS.length ? CATS[0].id : 'misc';
+    var i, t = normTxt(s);
+    for(i=0;i<CATS.length;i++){ if(CATS[i].id === s) return CATS[i].id; }
+    for(i=0;i<CATS.length;i++){ if(normTxt(CATS[i].name) === t) return CATS[i].id; }
+    return s;
+  }
+  function rowToProduct(o, n){
+    var name = String(o.name||'').trim();
+    if(!name) return null;
+    var id = String(o.id||'').trim() || ('p' + n);
+    var specsRaw = String(o.specs||'');
+    var specs = specsRaw.split(/\||\n/).map(function(x){ return x.trim(); }).filter(Boolean);
+    var img = String(o.image||'').trim();
+    return {
+      id: id,
+      name: name,
+      cat: catIdOf(o.cat),
+      price: numVal(o.price),
+      oldPrice: numVal(o.oldPrice),
+      emoji: String(o.emoji||'📦').trim() || '📦',
+      tag: String(o.tag||'').trim(),
+      demo: /^(نعم|اه|آه|true|1|yes)/i.test(String(o.demo||'').trim()),
+      desc: String(o.desc||'').trim(),
+      specs: specs,
+      image: /^https?:\/\//i.test(img) ? img : ''
+    };
+  }
+  function loadCatalog(){
+    if(!SHEET_ID || !window.fetch) return;
+    var url = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(SHEET_ID) + '/gviz/tq?tqx=out:csv&_=' + Date.now();
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function(){ try{ if(ctrl) ctrl.abort(); }catch(e){} }, 8000);
+    fetch(url, ctrl ? {signal: ctrl.signal} : {}).then(function(r){
+      if(!r.ok) throw new Error('http');
+      return r.text();
+    }).then(function(text){
+      clearTimeout(timer);
+      var rows = parseCSV(text);
+      if(!rows || rows.length < 2) throw new Error('empty');
+      var header = rows[0].map(keyFor);
+      var mapped = header.filter(Boolean).length;
+      var keys = mapped >= 3 ? header : ['id','name','cat','price','oldPrice','emoji','tag','demo','desc','specs','image'];
+      var list = [], i, c, o, p;
+      for(i=1;i<rows.length;i++){
+        o = {};
+        for(c=0;c<keys.length;c++){ if(keys[c]) o[keys[c]] = rows[i][c]; }
+        p = rowToProduct(o, i);
+        if(p) list.push(p);
+      }
+      if(!list.length) throw new Error('none');
+      PRODUCTS = list;
+      try{ localStorage.setItem(CATALOG_KEY, JSON.stringify(list)); }catch(e){}
+      render();
+    }).catch(function(){ /* fallback: keep products.js / cache */ });
+  }
+
   /* ---------- pieces ---------- */
   function productCard(p){
     var t = p.tag ? '<span class="tagline">'+esc(p.tag)+'</span>' : '';
@@ -270,7 +373,7 @@
     return ''+
       '<article class="pcard">'+
         '<a href="#/p/'+esc(p.id)+'">'+
-          '<div class="thumb c-'+esc(p.cat)+'">'+esc(p.emoji||'📦')+t+d+'</div>'+
+          '<div class="thumb c-'+esc(p.cat)+'">'+(p.image?'<img src="'+esc(p.image)+'" alt="'+esc(p.name)+'" loading="lazy">':esc(p.emoji||'📦'))+t+d+'</div>'+
         '</a>'+
         '<div class="body">'+
           '<a href="#/p/'+esc(p.id)+'"><h3 class="nm">'+esc(p.name)+'</h3></a>'+
@@ -341,7 +444,7 @@
     return ''+
       '<div class="pdp">'+
         '<a class="chip" href="#/c/'+esc(p.cat)+'">→ '+esc(c.name)+'</a>'+
-        '<div class="hero-img" style="margin-top:10px">'+esc(p.emoji||'📦')+'</div>'+
+        '<div class="hero-img" style="margin-top:10px">'+(p.image?'<img src="'+esc(p.image)+'" alt="'+esc(p.name)+'">':esc(p.emoji||'📦'))+'</div>'+
         (p.demo ? '<div class="ph" style="background:var(--amber-soft);border:1px dashed #e7c98a;border-radius:10px;padding:8px 12px;font-size:12.5px;color:#7a4b00;margin-top:10px">ده منتج تجريبي (نموذج) — هنستبدله بمنتجك الحقيقي.</div>' : '')+
         '<h1>'+esc(p.name)+'</h1>'+
         '<div class="price"><span class="now">'+money(p.price)+'</span>'+was+'</div>'+
@@ -660,8 +763,14 @@
   document.getElementById('footNote').innerHTML =
     esc(CFG.name||'') + ' — ' + esc(CFG.city||'') + '<br>الأسعار والمنتجات قابلة للتغيير. الدفع والتوصيل بيتفقوا على واتساب.';
 
+  try{
+    var cachedCat = JSON.parse(localStorage.getItem(CATALOG_KEY) || 'null');
+    if(cachedCat && cachedCat.length){ PRODUCTS = cachedCat; }
+  }catch(e){}
+
   window.addEventListener('hashchange', render);
   render();
+  loadCatalog();
 })();
 </script>
 </body>
