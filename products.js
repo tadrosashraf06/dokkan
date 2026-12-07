@@ -16,7 +16,9 @@ window.STORE_CONFIG = {
   city: "طما، سوهاج",
   currency: "ج.م",
   // true = في شريط تنبيه إن المنتجات نماذج تجريبية
-  demoMode: true
+  demoMode: true,
+  // شيت جوجل اللي بيقرا منه الموقع المنتجات (لو فاضي أو الشيت وقع، الموقع بيرجع للمنتجات اللي تحت)
+  sheetId: "1H9qlq5kLesT-8OXxGtkdnZF-h1m-jNUdboo5p9rNdEc"
 };
 
 window.CATEGORIES = [
